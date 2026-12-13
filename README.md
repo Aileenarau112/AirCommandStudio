@@ -72,3 +72,37 @@ AirCommandStudio/
 │   ├── test_dual_hand_commands.py  # Engine real-time webcam & dual-hand controller
 │   └── train_knn.py                # Script pelatihan & evaluasi model KNN
 └── slides/                         # Folder penyimpanan file presentasi (.pptx)
+```
+
+---
+
+## 🚀 Cara Menjalankan
+
+### 1. Aktifkan Virtual Environment & Install Dependensi
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+### 2. Jalankan Aplikasi Dashboard (Disarankan)
+```powershell
+streamlit run app.py
+```
+Buka browser di `http://localhost:8501`, masuk ke menu **Presentation Studio**, pastikan PowerPoint sudah terbuka, lalu klik **Start Gesture Controller**.
+
+### 3. Menjalankan Controller Langsung via Terminal (Opsional)
+```powershell
+python modules/test_dual_hand_commands.py
+```
+Tekan tombol **`Q`** pada jendela webcam untuk menghentikan controller.
+
+---
+
+## 🛠️ Teknologi yang Digunakan
+
+- **Python**
+- **OpenCV** & **MediaPipe** (Computer Vision & Hand Landmark Tracking)
+- **Scikit-learn**, **NumPy**, **Pandas**, **Joblib** (Machine Learning KNN)
+- **PyAutoGUI**, **PyGetWindow**, **Win32 `SendInput`** (Kontrol PowerPoint & Mouse)
+- **Streamlit** & **Matplotlib** (Antarmuka Dashboard & Visualisasi Evaluasi)
