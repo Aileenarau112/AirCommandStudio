@@ -4,17 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-import joblib
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import numpy as np
-import pandas as pd
-import pygetwindow as gw
 import streamlit as st
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
-from sklearn.model_selection import train_test_split
-
 from modules.gesture_commands import LEFT_COMMANDS, RIGHT_COMMANDS
 
 
@@ -142,16 +132,16 @@ st.markdown("""
 
 
 # ==========================================
-# 3. HELPER FUNGSI
+# 3. HELPER RINGAN (TANPA LIBRARY BERAT)
 # ==========================================
 
-def render_table(df):
-    headers = "".join(
+def render_table(headers, rows):
+    header_html = "".join(
         f"<th>{html.escape(str(col))}</th>"
-        for col in df.columns
+        for col in headers
     )
     rows_html = []
-    for _, row in df.iterrows():
+    for row in rows:
         cells = "".join(
             f"<td>{html.escape(str(val))}</td>"
             for val in row
@@ -161,11 +151,19 @@ def render_table(df):
     table_html = (
         '<div class="styled-table-wrap">'
         '<table class="styled-table">'
-        f"<thead><tr>{headers}</tr></thead>"
+        f"<thead><tr>{header_html}</tr></thead>"
         f"<tbody>{''.join(rows_html)}</tbody>"
         "</table></div>"
     )
     st.markdown(table_html, unsafe_allow_html=True)
+
+
+@st.cache_data(show_spinner=False)
+def count_dataset_samples():
+    if not DATA_PATH.exists():
+        return 0
+    with DATA_PATH.open("r", encoding="utf-8", errors="ignore") as f:
+        return max(0, sum(1 for _ in f) - 1)
 
 
 def is_controller_running():
@@ -205,6 +203,7 @@ def stop_controller():
 
 def check_powerpoint_status():
     try:
+        import pygetwindow as gw
         titles = [w.title.strip() for w in gw.getAllWindows() if w.title.strip()]
         ppt_windows = [t for t in titles if "powerpoint" in t.lower()]
         slideshow_windows = [
@@ -216,18 +215,32 @@ def check_powerpoint_status():
         return [], []
 
 
+# ==========================================
+# 4. HELPER EVALUASI AI (LAZY IMPORT)
+# ==========================================
+
 @st.cache_data(show_spinner=False)
-def load_dataset():
+def load_evaluation_bundle():
     if not DATA_PATH.exists():
         return None
-    return pd.read_csv(DATA_PATH)
 
+    import joblib
+    import pandas as pd
+    from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+    from sklearn.model_selection import train_test_split
 
-@st.cache_data(show_spinner=False)
-def evaluate_models():
-    df = load_dataset()
-    if df is None:
-        return None
+    df = pd.read_csv(DATA_PATH)
+    counts = (
+        df.groupby(["label", "hand"])
+        .size()
+        .unstack(fill_value=0)
+        .reindex(GESTURES, fill_value=0)
+    )
+
+    dist = {
+        "Left": [int(counts["Left"].get(g, 0)) if "Left" in counts.columns else 0 for g in GESTURES],
+        "Right": [int(counts["Right"].get(g, 0)) if "Right" in counts.columns else 0 for g in GESTURES]
+    }
 
     results = {}
     for hand in ("Left", "Right"):
@@ -266,26 +279,36 @@ def evaluate_models():
         report_rows = []
         for g in GESTURES:
             row = report[g]
-            report_rows.append({
-                "Gesture": g,
-                "Precision": f"{row['precision']:.4f}",
-                "Recall": f"{row['recall']:.4f}",
-                "F1-Score": f"{row['f1-score']:.4f}",
-                "Support": int(row["support"])
-            })
+            report_rows.append([
+                g,
+                f"{row['precision']:.4f}",
+                f"{row['recall']:.4f}",
+                f"{row['f1-score']:.4f}",
+                int(row["support"])
+            ])
 
         results[hand] = {
-            "accuracy": acc,
-            "confusion_matrix": cm,
-            "report_df": pd.DataFrame(report_rows),
-            "total_samples": len(hand_df),
-            "test_samples": len(X_test)
+            "accuracy": float(acc),
+            "confusion_matrix": cm.tolist(),
+            "report_rows": report_rows,
+            "total_samples": int(len(hand_df)),
+            "test_samples": int(len(X_test))
         }
 
-    return results
+    return {
+        "total_samples": int(len(df)),
+        "dist": dist,
+        "hands": results
+    }
 
 
-def plot_confusion_matrix(cm, title):
+def plot_confusion_matrix(cm_list, title):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    cm = np.array(cm_list)
     fig, ax = plt.subplots(figsize=(5.2, 4.4))
     im = ax.imshow(cm, interpolation="nearest", cmap="Blues")
     ax.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
@@ -320,29 +343,26 @@ def plot_confusion_matrix(cm, title):
     return fig
 
 
-def plot_dataset_distribution(df):
-    counts = (
-        df.groupby(["label", "hand"])
-        .size()
-        .unstack(fill_value=0)
-        .reindex(GESTURES, fill_value=0)
-    )
+def plot_dataset_distribution(dist):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
 
     x = np.arange(len(GESTURES))
     width = 0.36
 
     fig, ax = plt.subplots(figsize=(8.2, 3.6))
-    left_vals = counts["Left"] if "Left" in counts.columns else np.zeros(len(GESTURES))
-    right_vals = counts["Right"] if "Right" in counts.columns else np.zeros(len(GESTURES))
+    bars1 = ax.bar(x - width / 2, dist["Left"], width, label="Left Hand", color="#174A78")
+    bars2 = ax.bar(x + width / 2, dist["Right"], width, label="Right Hand", color="#4EA1D3")
 
-    bars1 = ax.bar(x - width / 2, left_vals, width, label="Left Hand", color="#174A78")
-    bars2 = ax.bar(x + width / 2, right_vals, width, label="Right Hand", color="#4EA1D3")
-
+    max_val = max(dist["Left"] + dist["Right"] + [10])
     ax.set_ylabel("Jumlah Sampel")
-    ax.set_title("Distribusi Dataset Gestur (Tangan Kiri vs Kanan)")
+    ax.set_title("Distribusi Dataset Gestur (Tangan Kiri vs Kanan)", pad=22)
     ax.set_xticks(x)
     ax.set_xticklabels(GESTURES, fontsize=9)
-    ax.legend()
+    ax.set_ylim(0, max_val * 1.18)
+    ax.legend(frameon=False, loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=2)
     ax.grid(axis="y", linestyle="--", alpha=0.35)
 
     for bars in (bars1, bars2):
@@ -363,7 +383,7 @@ def plot_dataset_distribution(df):
 
 
 # ==========================================
-# 4. SIDEBAR NAVIGASI & STATUS SISTEM
+# 5. SIDEBAR NAVIGASI & STATUS SISTEM
 # ==========================================
 
 st.sidebar.title("🖐️ AirCommand Studio")
@@ -391,7 +411,7 @@ st.sidebar.write(f"{'🟢' if running_ok else '⚪'} Controller: {'Aktif' if run
 
 
 # ==========================================
-# 5. HEADER DASHBOARD
+# 6. HEADER DASHBOARD
 # ==========================================
 
 st.markdown("""
@@ -408,8 +428,7 @@ st.markdown("""
 # ==========================================
 
 if page == "🏠 Overview & Showcase":
-    df_overview = load_dataset()
-    total_samples = len(df_overview) if df_overview is not None else 0
+    total_samples = count_dataset_samples()
 
     st.subheader("Project Overview")
     st.write(
@@ -463,28 +482,20 @@ if page == "🏠 Overview & Showcase":
     with col_left:
         with st.container(border=True):
             st.markdown("#### 🤚 Left Hand — Kontrol Presentasi")
-            left_table = pd.DataFrame([
-                {
-                    "Gestur": g,
-                    "Command": cmd,
-                    "Fungsi": COMMAND_DESCRIPTIONS.get(cmd, "-")
-                }
+            left_rows = [
+                [g, cmd, COMMAND_DESCRIPTIONS.get(cmd, "-")]
                 for g, cmd in LEFT_COMMANDS.items()
-            ])
-            render_table(left_table)
+            ]
+            render_table(["Gestur", "Command", "Fungsi"], left_rows)
 
     with col_right:
         with st.container(border=True):
             st.markdown("#### ✋ Right Hand — Pointer & Air Annotation")
-            right_table = pd.DataFrame([
-                {
-                    "Gestur": g,
-                    "Command": cmd,
-                    "Fungsi": COMMAND_DESCRIPTIONS.get(cmd, "-")
-                }
+            right_rows = [
+                [g, cmd, COMMAND_DESCRIPTIONS.get(cmd, "-")]
                 for g, cmd in RIGHT_COMMANDS.items()
-            ])
-            render_table(right_table)
+            ]
+            render_table(["Gestur", "Command", "Fungsi"], right_rows)
 
 
 # ==========================================
@@ -642,18 +653,20 @@ elif page == "📈 AI Evaluation":
         "sesuai konfigurasi training di modules/train_knn.py."
     )
 
-    df = load_dataset()
-    eval_results = evaluate_models()
+    with st.spinner("Memuat library & evaluasi model AI..."):
+        bundle = load_evaluation_bundle()
 
-    if df is None or not eval_results:
+    if not bundle or not bundle["hands"]:
         st.warning("Dataset atau model KNN belum lengkap. Pastikan data/gestures_two_hands.csv dan models/knn_*.joblib tersedia.")
     else:
-        left_res = eval_results.get("Left")
-        right_res = eval_results.get("Right")
+        import matplotlib.pyplot as plt
+
+        left_res = bundle["hands"].get("Left")
+        right_res = bundle["hands"].get("Right")
 
         m1, m2, m3, m4 = st.columns(4)
         with m1:
-            st.metric("Total Dataset", f"{len(df):,} sampel")
+            st.metric("Total Dataset", f"{bundle['total_samples']:,} sampel")
         with m2:
             st.metric(
                 "Akurasi Left Hand",
@@ -669,7 +682,7 @@ elif page == "📈 AI Evaluation":
 
         st.divider()
         st.subheader("Distribusi Dataset")
-        dist_fig = plot_dataset_distribution(df)
+        dist_fig = plot_dataset_distribution(bundle["dist"])
         st.pyplot(dist_fig, use_container_width=False)
         plt.close(dist_fig)
 
@@ -698,16 +711,17 @@ elif page == "📈 AI Evaluation":
         st.divider()
         st.subheader("Classification Report per Gestur")
         rep_col1, rep_col2 = st.columns(2)
+        rep_headers = ["Gesture", "Precision", "Recall", "F1-Score", "Support"]
 
         with rep_col1:
             if left_res:
                 st.markdown("#### 🤚 Left Hand")
-                render_table(left_res["report_df"])
+                render_table(rep_headers, left_res["report_rows"])
 
         with rep_col2:
             if right_res:
                 st.markdown("#### ✋ Right Hand")
-                render_table(right_res["report_df"])
+                render_table(rep_headers, right_res["report_rows"])
 
     st.divider()
     with st.expander("🛠️ Model Maintenance — Latih Ulang Model KNN"):
@@ -733,7 +747,7 @@ elif page == "📈 AI Evaluation":
 
 
 # ==========================================
-# 6. FOOTER
+# 7. FOOTER
 # ==========================================
 
 st.divider()
